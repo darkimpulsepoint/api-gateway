@@ -1,0 +1,47 @@
+spring:
+  application:
+    name: api-gateway
+  config:
+    import: optional:file:.env[.properties]
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: ${DOWNSTREAM_CONNECT_TIMEOUT_MS:2000}
+            response-timeout: ${DOWNSTREAM_RESPONSE_TIMEOUT:10s}
+          routes:
+            # listed first: /users/{id}/orders lives in order-service, not in user-service
+            - id: order-service
+              uri: ${ORDER_SERVICE_URL:http://localhost:8082}
+              predicates:
+                - Path=/api/v1/orders,/api/v1/orders/**,/api/v1/items,/api/v1/items/**,/api/v1/users/*/orders
+            - id: user-service
+              uri: ${USER_SERVICE_URL:http://localhost:8080}
+              predicates:
+                - Path=/api/v1/users,/api/v1/users/**,/api/v1/cards,/api/v1/cards/**
+            # POST /api/v1/auth/register is handled by the gateway itself (RegistrationController)
+            - id: auth-service
+              uri: ${AUTH_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/auth/**
+
+server:
+  port: ${SERVER_PORT:8000}
+
+security:
+  jwt:
+    secret: ${JWT_SECRET}
+    issuer: ${JWT_ISSUER:auth-service}
+
+# technical account used by the registration flow: user-service accepts new users and
+# auth-service accepts credentials only from an ADMIN
+registration:
+  admin-login: ${ADMIN_LOGIN}
+  admin-password: ${ADMIN_PASSWORD}
+
+downstream:
+  auth-service-url: ${AUTH_SERVICE_URL:http://localhost:8081}
+  user-service-url: ${USER_SERVICE_URL:http://localhost:8080}
+  connect-timeout: ${DOWNSTREAM_CONNECT_TIMEOUT:2s}
+  read-timeout: ${DOWNSTREAM_READ_TIMEOUT:5s}
