@@ -1,0 +1,116 @@
+
+x-db-healthcheck: &db-healthcheck
+  interval: 5s
+  timeout: 3s
+  retries: 10
+
+x-service-env: &service-env
+  SPRING_PROFILES_ACTIVE: docker
+  DB_USERNAME: ${DB_USERNAME:-postgres}
+  DB_PASSWORD: ${DB_PASSWORD:-postgres}
+  JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set, at least 32 characters}
+
+services:
+  auth-postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: auth_service
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    volumes:
+      - auth-postgres-data:/var/lib/postgresql
+    healthcheck:
+      <<: *db-healthcheck
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-postgres} -d auth_service"]
+
+  user-postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: user_service
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    volumes:
+      - user-postgres-data:/var/lib/postgresql
+    healthcheck:
+      <<: *db-healthcheck
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-postgres} -d user_service"]
+
+  order-postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: order_service
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    volumes:
+      - order-postgres-data:/var/lib/postgresql
+    healthcheck:
+      <<: *db-healthcheck
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-postgres} -d order_service"]
+
+  redis:
+    image: redis:8
+    healthcheck:
+      <<: *db-healthcheck
+      test: ["CMD", "redis-cli", "ping"]
+
+  auth-service:
+    build: ../auth-service
+    image: auth-service:latest
+    depends_on:
+      auth-postgres:
+        condition: service_healthy
+    environment:
+      <<: *service-env
+      DB_NAME: auth_service
+      # the docker profile of every service points to the host "postgres", here each one has its own
+      SPRING_DATASOURCE_URL: jdbc:postgresql://auth-postgres:5432/auth_service
+      ADMIN_LOGIN: ${ADMIN_LOGIN:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD must be set}
+
+  user-service:
+    build: ../user-service
+    image: user-service:latest
+    depends_on:
+      user-postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      <<: *service-env
+      DB_NAME: user_service
+      SPRING_DATASOURCE_URL: jdbc:postgresql://user-postgres:5432/user_service
+      SPRING_DATA_REDIS_HOST: redis
+
+  order-service:
+    build: ../order-service
+    image: order-service:latest
+    depends_on:
+      order-postgres:
+        condition: service_healthy
+    environment:
+      <<: *service-env
+      DB_NAME: order_service
+      SPRING_DATASOURCE_URL: jdbc:postgresql://order-postgres:5432/order_service
+      USER_SERVICE_URL: http://user-service:8080
+
+  api-gateway:
+    build: .
+    image: api-gateway:latest
+    depends_on:
+      - auth-service
+      - user-service
+      - order-service
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      ADMIN_LOGIN: ${ADMIN_LOGIN:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      AUTH_SERVICE_URL: http://auth-service:8081
+      USER_SERVICE_URL: http://user-service:8080
+      ORDER_SERVICE_URL: http://order-service:8082
+    ports:
+      - "${GATEWAY_PORT:-8000}:8000"
+
+volumes:
+  auth-postgres-data:
+  user-postgres-data:
+  order-postgres-data:
