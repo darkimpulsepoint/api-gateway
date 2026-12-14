@@ -155,14 +155,28 @@ class GatewaySecurityIntegrationTest extends AbstractGatewayIntegrationTest {
     }
 
     @Test
-    void refresh_isPublic() {
-        AUTH_SERVICE.stubFor(post(urlEqualTo("/api/v1/auth/refresh")).willReturn(aResponse().withStatus(200)));
-
+    void refresh_withoutToken_returns401AndIsNotRouted() {
         client.post().uri("/api/v1/auth/refresh")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("{\"refreshToken\": \"r\"}")
                 .exchange()
+                .expectStatus().isUnauthorized();
+
+        AUTH_SERVICE.verify(0, anyRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void refresh_withValidToken_isRoutedToAuthService() {
+        AUTH_SERVICE.stubFor(post(urlEqualTo("/api/v1/auth/refresh")).willReturn(aResponse().withStatus(200)));
+
+        client.post().uri("/api/v1/auth/refresh")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken(7L, "USER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"refreshToken\": \"r\"}")
+                .exchange()
                 .expectStatus().isOk();
+
+        AUTH_SERVICE.verify(postRequestedFor(urlEqualTo("/api/v1/auth/refresh")));
     }
 
     @Test
