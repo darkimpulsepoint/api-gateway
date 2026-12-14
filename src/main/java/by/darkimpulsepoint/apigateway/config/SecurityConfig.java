@@ -34,7 +34,7 @@ import java.nio.charset.StandardCharsets;
 public class SecurityConfig {
 
     private static final ServerWebExchangeMatcher PUBLIC_ENDPOINTS = ServerWebExchangeMatchers.pathMatchers(
-            HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/refresh");
+            HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/register");
 
     private final JwtProperties jwtProperties;
     private final SecurityErrorHandler securityErrorHandler;
