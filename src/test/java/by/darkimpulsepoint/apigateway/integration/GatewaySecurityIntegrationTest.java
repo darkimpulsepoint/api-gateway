@@ -132,6 +132,20 @@ class GatewaySecurityIntegrationTest extends AbstractGatewayIntegrationTest {
     }
 
     @Test
+    void payments_goToPaymentService() {
+        PAYMENT_SERVICE.stubFor(get(anyUrl()).willReturn(aResponse().withStatus(200)));
+        String token = "Bearer " + accessToken(7L, "USER");
+
+        client.get().uri("/api/payments?orderId=105&status=SUCCESS").header(HttpHeaders.AUTHORIZATION, token)
+                .exchange().expectStatus().isOk();
+        client.get().uri("/api/payments/users/7/summary").header(HttpHeaders.AUTHORIZATION, token)
+                .exchange().expectStatus().isOk();
+
+        PAYMENT_SERVICE.verify(getRequestedFor(urlEqualTo("/api/payments?orderId=105&status=SUCCESS")));
+        PAYMENT_SERVICE.verify(getRequestedFor(urlEqualTo("/api/payments/users/7/summary")));
+    }
+
+    @Test
     void login_isPublic_evenWithStaleToken() {
         AUTH_SERVICE.stubFor(post(urlEqualTo("/api/v1/auth/login")).willReturn(aResponse()
                 .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
@@ -155,14 +169,28 @@ class GatewaySecurityIntegrationTest extends AbstractGatewayIntegrationTest {
     }
 
     @Test
-    void refresh_isPublic() {
-        AUTH_SERVICE.stubFor(post(urlEqualTo("/api/v1/auth/refresh")).willReturn(aResponse().withStatus(200)));
-
+    void refresh_withoutToken_returns401AndIsNotRouted() {
         client.post().uri("/api/v1/auth/refresh")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("{\"refreshToken\": \"r\"}")
                 .exchange()
+                .expectStatus().isUnauthorized();
+
+        AUTH_SERVICE.verify(0, anyRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void refresh_withValidToken_isRoutedToAuthService() {
+        AUTH_SERVICE.stubFor(post(urlEqualTo("/api/v1/auth/refresh")).willReturn(aResponse().withStatus(200)));
+
+        client.post().uri("/api/v1/auth/refresh")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken(7L, "USER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"refreshToken\": \"r\"}")
+                .exchange()
                 .expectStatus().isOk();
+
+        AUTH_SERVICE.verify(postRequestedFor(urlEqualTo("/api/v1/auth/refresh")));
     }
 
     @Test
