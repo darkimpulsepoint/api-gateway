@@ -59,6 +59,10 @@ A failed rollback is logged as `ROLLBACK FAILED` and the client still gets the o
 | login already used (auth-service) | `409`, the profile is deleted |
 | auth-service or user-service down | `503`, the profile is deleted |
 
+## Health probes
+
+`/actuator/health/liveness` and `/actuator/health/readiness` (Spring Boot Actuator) are public, no token is needed. Readiness checks only the gateway itself, not the services behind it, so one service being down does not take the whole entry point out of traffic. Kubernetes uses them as liveness and readiness probes, the manifests are in the `k8s` repository.
+
 ## Run everything
 
 The compose file builds all services from the neighbouring repositories:
