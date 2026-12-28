@@ -8,7 +8,7 @@ x-service-env: &service-env
   SPRING_PROFILES_ACTIVE: docker
   DB_USERNAME: ${DB_USERNAME:-postgres}
   DB_PASSWORD: ${DB_PASSWORD:-postgres}
-  JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set, at least 32 characters}
+  JWT_JWK_SET_URI: &jwk-set-uri http://auth-service:8081/.well-known/jwks.json
 
 services:
   auth-postgres:
@@ -53,6 +53,35 @@ services:
       <<: *db-healthcheck
       test: ["CMD", "redis-cli", "ping"]
 
+  payment-mongo:
+    image: mongo:8
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USERNAME:-mongo}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-mongo}
+    volumes:
+      - payment-mongo-data:/data/db
+    healthcheck:
+      <<: *db-healthcheck
+      timeout: 5s
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+
+  kafka:
+    image: apache/kafka:4.2.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    healthcheck:
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null"]
+
   auth-service:
     build: ../auth-service
     image: auth-service:latest
@@ -64,6 +93,7 @@ services:
       DB_NAME: auth_service
       # the docker profile of every service points to the host "postgres", here each one has its own
       SPRING_DATASOURCE_URL: jdbc:postgresql://auth-postgres:5432/auth_service
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-}
       ADMIN_LOGIN: ${ADMIN_LOGIN:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD must be set}
 
@@ -87,11 +117,27 @@ services:
     depends_on:
       order-postgres:
         condition: service_healthy
+      kafka:
+        condition: service_healthy
     environment:
       <<: *service-env
       DB_NAME: order_service
       SPRING_DATASOURCE_URL: jdbc:postgresql://order-postgres:5432/order_service
       USER_SERVICE_URL: http://user-service:8080
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
+  payment-service:
+    build: ../payment-service
+    image: payment-service:latest
+    depends_on:
+      payment-mongo:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      MONGODB_URI: mongodb://${MONGO_USERNAME:-mongo}:${MONGO_PASSWORD:-mongo}@payment-mongo:27017/payment_service?authSource=admin
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JWT_JWK_SET_URI: *jwk-set-uri
 
   api-gateway:
     build: .
@@ -100,13 +146,15 @@ services:
       - auth-service
       - user-service
       - order-service
+      - payment-service
     environment:
-      JWT_SECRET: ${JWT_SECRET}
+      JWT_JWK_SET_URI: *jwk-set-uri
       ADMIN_LOGIN: ${ADMIN_LOGIN:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       AUTH_SERVICE_URL: http://auth-service:8081
       USER_SERVICE_URL: http://user-service:8080
       ORDER_SERVICE_URL: http://order-service:8082
+      PAYMENT_SERVICE_URL: http://payment-service:8083
     ports:
       - "${GATEWAY_PORT:-8000}:8000"
 
@@ -114,3 +162,4 @@ volumes:
   auth-postgres-data:
   user-postgres-data:
   order-postgres-data:
+  payment-mongo-data:
